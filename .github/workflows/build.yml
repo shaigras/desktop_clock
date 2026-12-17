@@ -1,25 +1,24 @@
-name: Build APK for Android 2.2
-
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Set up JDK 17 (for sdkmanager) and JDK 8
+        uses: actions/setup-java@v4
+        with:
+          id: java17
+          distribution: temurin
+          java-version: '17'
+
       - name: Set up JDK 8
         uses: actions/setup-java@v4
         with:
+          id: java8
           distribution: temurin
           java-version: '8'
 
       - name: Install Android SDK & Build Tools
+        env:
+          JAVA_HOME: ${{ steps.java17.outputs.path }}
         run: |
           SDK_ROOT="$HOME/android-sdk"
           mkdir -p "$SDK_ROOT/cmdline-tools"
@@ -35,6 +34,8 @@ jobs:
             "build-tools;30.0.3"
 
       - name: Build APK (API 8)
+        env:
+          JAVA_HOME: ${{ steps.java8.outputs.path }}
         run: |
           SDK_ROOT="$HOME/android-sdk"
           BUILD_TOOLS="$SDK_ROOT/build-tools/30.0.3"
@@ -43,26 +44,22 @@ jobs:
           OUT_DIR="build/manual-apk"
           mkdir -p "$OUT_DIR/gen" "$OUT_DIR/obj" "$OUT_DIR/dex"
 
-          # 1. Генерируем R.java и упаковываем ресурсы
           "$BUILD_TOOLS/aapt" package -f -m \
             -J "$OUT_DIR/gen" \
             -M app/src/main/AndroidManifest.xml \
             -S app/src/main/res \
             -I "$PLATFORM_JAR"
 
-          # 2. Компилируем Java под совместимость с Java 7 / Android 2.2
           javac -source 1.7 -target 1.7 \
             -bootclasspath "$PLATFORM_JAR" \
             -d "$OUT_DIR/obj" \
             $(find app/src/main/java "$OUT_DIR/gen" -name "*.java")
 
-          # 3. Конвертируем .class в classes.dex
           "$BUILD_TOOLS/dx" --dex \
             --min-sdk-version=8 \
             --output="$OUT_DIR/dex/classes.dex" \
             "$OUT_DIR/obj"
 
-          # 4. Собираем сырой APK и добавляем classes.dex
           "$BUILD_TOOLS/aapt" package -f \
             -M app/src/main/AndroidManifest.xml \
             -S app/src/main/res \
@@ -71,7 +68,6 @@ jobs:
 
           (cd "$OUT_DIR/dex" && zip -q "../unsigned.apk" classes.dex)
 
-          # 5. Выравниваем и подписываем debug-ключом
           "$BUILD_TOOLS/zipalign" -f 4 "$OUT_DIR/unsigned.apk" "$OUT_DIR/aligned.apk"
 
           keytool -genkeypair -v \
