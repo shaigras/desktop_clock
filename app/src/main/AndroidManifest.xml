@@ -9,11 +9,10 @@
     <application
         android:label="E-Ink Clock"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-        
+
         <activity
             android:name=".ClockActivity"
-            android:label="E-Ink Clock"
-            android:configChanges="orientation|keyboardHidden">
+            android:label="E-Ink Clock">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
