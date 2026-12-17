@@ -19,36 +19,78 @@ jobs:
           distribution: temurin
           java-version: '8'
 
-      - name: Install Android SDK (API 8)
+      - name: Install Android SDK & Build Tools
         run: |
-          mkdir -p $HOME/android-sdk/cmdline-tools
-          cd $HOME/android-sdk
-          curl -sSL https://dl.google.com/android/repository/sdk-tools-linux-4333796.zip -o sdk-tools.zip
-          unzip -q sdk-tools.zip
-          rm sdk-tools.zip
-          yes | ./tools/bin/sdkmanager --licenses > /dev/null || true
-          ./tools/bin/sdkmanager "platforms;android-8" "platform-tools" "build-tools;23.0.3"
+          SDK_ROOT="$HOME/android-sdk"
+          mkdir -p "$SDK_ROOT/cmdline-tools"
+          curl -sSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
+          unzip -q cmdline-tools.zip -d "$SDK_ROOT/cmdline-tools"
+          mv "$SDK_ROOT/cmdline-tools/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+          rm cmdline-tools.zip
 
-      - name: Grant execute permission for gradle
-        run: chmod +x gradlew || true
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" --licenses > /dev/null
+          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK_ROOT" \
+            "platforms;android-8" \
+            "platform-tools" \
+            "build-tools;30.0.3"
 
-      - name: Build Debug APK with Gradle
-        env:
-          ANDROID_HOME: ${{ env.HOME }}/android-sdk
-          ANDROID_SDK_ROOT: ${{ env.HOME }}/android-sdk
+      - name: Build APK (API 8)
         run: |
-          if [ -f "./gradlew" ]; then
-            ./gradlew assembleDebug --no-daemon
-          else
-            gradle assembleDebug --no-daemon || (
-              wget -q https://services.gradle.org/distributions/gradle-2.14.1-bin.zip -O gradle.zip &&
-              unzip -q gradle.zip &&
-              ./gradle-2.14.1/bin/gradle assembleDebug --no-daemon
-            )
-          fi
+          SDK_ROOT="$HOME/android-sdk"
+          BUILD_TOOLS="$SDK_ROOT/build-tools/30.0.3"
+          PLATFORM_JAR="$SDK_ROOT/platforms/android-8/android.jar"
+
+          OUT_DIR="build/manual-apk"
+          mkdir -p "$OUT_DIR/gen" "$OUT_DIR/obj" "$OUT_DIR/dex"
+
+          # 1. Генерируем R.java и упаковываем ресурсы
+          "$BUILD_TOOLS/aapt" package -f -m \
+            -J "$OUT_DIR/gen" \
+            -M app/src/main/AndroidManifest.xml \
+            -S app/src/main/res \
+            -I "$PLATFORM_JAR"
+
+          # 2. Компилируем Java под совместимость с Java 7 / Android 2.2
+          javac -source 1.7 -target 1.7 \
+            -bootclasspath "$PLATFORM_JAR" \
+            -d "$OUT_DIR/obj" \
+            $(find app/src/main/java "$OUT_DIR/gen" -name "*.java")
+
+          # 3. Конвертируем .class в classes.dex
+          "$BUILD_TOOLS/dx" --dex \
+            --min-sdk-version=8 \
+            --output="$OUT_DIR/dex/classes.dex" \
+            "$OUT_DIR/obj"
+
+          # 4. Собираем сырой APK и добавляем classes.dex
+          "$BUILD_TOOLS/aapt" package -f \
+            -M app/src/main/AndroidManifest.xml \
+            -S app/src/main/res \
+            -I "$PLATFORM_JAR" \
+            -F "$OUT_DIR/unsigned.apk"
+
+          (cd "$OUT_DIR/dex" && zip -q "../unsigned.apk" classes.dex)
+
+          # 5. Выравниваем и подписываем debug-ключом
+          "$BUILD_TOOLS/zipalign" -f 4 "$OUT_DIR/unsigned.apk" "$OUT_DIR/aligned.apk"
+
+          keytool -genkeypair -v \
+            -keystore "$OUT_DIR/debug.keystore" \
+            -storepass android -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$OUT_DIR/debug.keystore" \
+            --ks-key-alias androiddebugkey \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out "$OUT_DIR/eink-clock-prs-t2-debug.apk" \
+            "$OUT_DIR/aligned.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: eink-clock-api8-debug
-          path: app/build/outputs/apk/app-debug.apk
+          path: build/manual-apk/eink-clock-prs-t2-debug.apk
