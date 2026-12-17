@@ -14,23 +14,18 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17 (for sdkmanager)
+        id: java17
         uses: actions/setup-java@v4
         with:
-          id: java17
           distribution: temurin
           java-version: '17'
 
-      - name: Set up JDK 8
-        uses: actions/setup-java@v4
-        with:
-          id: java8
-          distribution: temurin
-          java-version: '8'
-
       - name: Install Android SDK & Build Tools
-        env:
-          JAVA_HOME: ${{ steps.java17.outputs.path }}
         run: |
+          export JAVA_HOME="${{ steps.java17.outputs.path }}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+
           SDK_ROOT="$HOME/android-sdk"
           mkdir -p "$SDK_ROOT/cmdline-tools"
           curl -sSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o cmdline-tools.zip
@@ -44,10 +39,19 @@ jobs:
             "platform-tools" \
             "build-tools;30.0.3"
 
+      - name: Set up JDK 8 (for compiling API 8)
+        id: java8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+
       - name: Build APK (API 8)
-        env:
-          JAVA_HOME: ${{ steps.java8.outputs.path }}
         run: |
+          export JAVA_HOME="${{ steps.java8.outputs.path }}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          java -version
+
           SDK_ROOT="$HOME/android-sdk"
           BUILD_TOOLS="$SDK_ROOT/build-tools/30.0.3"
           PLATFORM_JAR="$SDK_ROOT/platforms/android-8/android.jar"
